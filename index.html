@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>內部標案取號系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@17/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@17/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        @keyframes fade-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-fade-in { animation: fade-in 0.6s ease-out forwards; }
+        body { font-family: 'Inter', sans-serif, 'Noto Sans TC'; }
+    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+</head>
+<body class="bg-gray-100">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // --- Icon Components ---
+        const FilePlus = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" x2="12" y1="18" y2="12"/><line x1="9" x2="15" y1="15" y2="15"/></svg>;
+        const Edit = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>;
+        const Trash2 = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>;
+        const X = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>;
+        const Download = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>;
+
+        const App = () => {
+            const groupOptions = { 'E': '水電組', 'A': '空調組', 'B': '營繕組' };
+            const typeOptions = { 'B': '工程', 'A': '勞務', 'C': '財物' };
+            const tenderingOptions = ['公開取得報價單或企劃書', '公開招標', '經公開評選或公開徵求之限制性招標', '限制性招標'];
+            const awardOptions = ['最低標', '準用最有利標'];
+            const ADMIN_PASSWORD = '047035';
+
+            const [projectName, setProjectName] = React.useState('');
+            const [selectedGroup, setSelectedGroup] = React.useState('E');
+            const [selectedType, setSelectedType] = React.useState('B');
+            const [tenderingMethod, setTenderingMethod] = React.useState(tenderingOptions[0]);
+            const [awardMethod, setAwardMethod] = React.useState(awardOptions[0]);
+            const [budgetAmount, setBudgetAmount] = React.useState('');
+            const [bidBondAmount, setBidBondAmount] = React.useState('');
+            const [projects, setProjects] = React.useState([]);
+            const [lastGeneratedNumber, setLastGeneratedNumber] = React.useState(null);
+            const [isAdmin, setIsAdmin] = React.useState(false);
+            const [isEditModalOpen, setIsEditModalOpen] = React.useState(false);
+            const [editingProject, setEditingProject] = React.useState(null);
+            const [selectedYear, setSelectedYear] = React.useState('all');
+            const [selectedGroupFilter, setSelectedGroupFilter] = React.useState('all');
+            const [selectedTypeFilter, setSelectedTypeFilter] = React.useState('all');
+
+            // 初始載入
+            React.useEffect(() => {
+                try {
+                    const savedProjects = localStorage.getItem('internalProjects');
+                    if (savedProjects) setProjects(JSON.parse(savedProjects));
+                    
+                    const adminStatus = localStorage.getItem('isAdmin');
+                    if (adminStatus === 'true') setIsAdmin(true);
+                } catch (error) {
+                    console.error("無法從 localStorage 讀取資料:", error);
+                }
+            }, []);
+
+            // 資料持久化
+            React.useEffect(() => {
+                try {
+                    localStorage.setItem('internalProjects', JSON.stringify(projects));
+                } catch (error) { console.error("無法儲存資料到 localStorage:", error); }
+            }, [projects]);
+            
+            React.useEffect(() => {
+                localStorage.setItem('isAdmin', isAdmin);
+            }, [isAdmin]);
+
+            const handleGetNumber = () => {
+                if (!projectName.trim()) {
+                    alert('請輸入標案名稱！');
+                    return;
+                }
+
+                const confirmationMessage = `您確定要為以下標案取號嗎？\n\n` +
+                                          `負責組別：${groupOptions[selectedGroup]}\n` +
+                                          `標案類型：${typeOptions[selectedType]}\n` +
+                                          `標案名稱：${projectName}\n\n` +
+                                          `按下「確定」後將產生案號。`;
+
+                if (window.confirm(confirmationMessage)) {
+                    const today = new Date();
+                    const currentYear = today.getFullYear();
+                    const rocYear = (currentYear - 1911).toString();
+                    const STARTING_YEAR = 2025;
+                    const STARTING_SEQUENCE_BASE = 59;
+
+                    const relevantProjects = projects.filter(p => 
+                        p.number.startsWith(rocYear) && p.type === selectedType
+                    );
+                    
+                    let sequenceBase = 0;
+                    if (currentYear === STARTING_YEAR) {
+                        sequenceBase = STARTING_SEQUENCE_BASE;
+                    }
+
+                    const lastNumberInGroup = relevantProjects.reduce((max, p) => {
+                        const seq = parseInt(p.number.slice(-3), 10);
+                        return seq > max ? seq : max;
+                    }, sequenceBase); 
+
+                    const newSequence = lastNumberInGroup + 1;
+                    const formattedSequence = String(newSequence).padStart(3, '0');
+                    const newProjectNumber = `${rocYear}${selectedGroup}${selectedType}${formattedSequence}`;
+
+                    const newProject = {
+                        id: Date.now(),
+                        name: projectName,
+                        group: selectedGroup,
+                        type: selectedType,
+                        tenderingMethod: tenderingMethod,
+                        awardMethod: awardMethod,
+                        budgetAmount: budgetAmount,
+                        bidBondAmount: bidBondAmount,
+                        number: newProjectNumber,
+                        timestamp: today.toISOString()
+                    };
+
+                    setProjects(prevProjects => [newProject, ...prevProjects]);
+                    setLastGeneratedNumber(newProjectNumber);
+                    setProjectName('');
+                    setBudgetAmount('');
+                    setBidBondAmount('');
+                }
+            };
+            
+            const handleAdminLogin = () => {
+                if (isAdmin) {
+                    setIsAdmin(false);
+                    alert('已登出管理員模式。');
+                    return;
+                }
+                const password = prompt("請輸入管理員密碼：");
+                if (password === ADMIN_PASSWORD) {
+                    setIsAdmin(true);
+                    alert('管理員登入成功！');
+                } else if (password !== null) {
+                    alert('密碼錯誤！');
+                }
+            };
+
+            const openEditModal = (project) => {
+                setEditingProject({ ...project });
+                setIsEditModalOpen(true);
+            };
+
+            const handleUpdateProject = () => {
+                setProjects(projects.map(p => p.id === editingProject.id ? editingProject : p));
+                setIsEditModalOpen(false);
+                setEditingProject(null);
+            };
+            
+            const handleDeleteProject = (projectId) => {
+                if (confirm("確定要刪除這筆紀錄嗎？此操作無法復原。")) {
+                    setProjects(projects.filter(p => p.id !== projectId));
+                }
+            };
+            
+            const getLocalTimestamp = (isoString) => new Date(isoString).toLocaleString('zh-TW');
+
+            const formatCurrency = (num) => {
+                if (num === null || num === undefined || num === '') return '無';
+                return `${new Intl.NumberFormat('zh-TW').format(num)} 元`;
+            };
+
+            const years = [...new Set(projects.map(p => new Date(p.timestamp).getFullYear()))].sort((a, b) => b - a);
+            
+            const filteredProjects = projects.filter(p => {
+                const yearMatch = selectedYear === 'all' || new Date(p.timestamp).getFullYear().toString() === selectedYear;
+                const groupMatch = selectedGroupFilter === 'all' || p.group === selectedGroupFilter;
+                const typeMatch = selectedTypeFilter === 'all' || p.type === selectedTypeFilter;
+                return yearMatch && groupMatch && typeMatch;
+            });
+
+            const handleExportExcel = () => {
+                const dataToExport = filteredProjects.map(p => ({
+                    '標案案號': p.number,
+                    '標案名稱': p.name,
+                    '負責組別': groupOptions[p.group],
+                    '標案類型': typeOptions[p.type],
+                    '招標方式': p.tenderingMethod,
+                    '決標方式': p.awardMethod,
+                    '預算金額': p.budgetAmount || 0,
+                    '押標金額': p.bidBondAmount || 0,
+                    '取號時間': getLocalTimestamp(p.timestamp)
+                }));
+
+                const ws = XLSX.utils.json_to_sheet(dataToExport);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "標案紀錄");
+
+                const yearString = selectedYear === 'all' ? '所有年份' : `${selectedYear}年`;
+                const groupString = selectedGroupFilter === 'all' ? '' : `_${groupOptions[selectedGroupFilter]}`;
+                const typeString = selectedTypeFilter === 'all' ? '' : `_${typeOptions[selectedTypeFilter]}`;
+
+                XLSX.writeFile(wb, `標案紀錄_${yearString}${groupString}${typeString}.xlsx`);
+            };
+
+            return (
+                <>
+                    <div className="absolute top-4 right-4 z-10">
+                        <button onClick={handleAdminLogin} className="text-sm bg-white shadow-md text-gray-600 font-medium py-2 px-4 rounded-md hover:bg-gray-200 transition-colors">
+                            {isAdmin ? '登出管理員' : '管理員登入'}
+                        </button>
+                    </div>
+
+                    <div className="container mx-auto p-4 md:p-8 font-sans">
+                        <header className="text-center mb-10">
+                            <h1 className="text-4xl md:text-5xl font-bold text-gray-800">內部標案取號系統</h1>
+                            {isAdmin && <p className="text-indigo-600 font-bold mt-2 animate-fade-in">管理員模式已啟用</p>}
+                            <p className="text-lg text-gray-500 mt-2">輸入標案資訊以產生唯一編號</p>
+                        </header>
+
+                        <div className="max-w-5xl mx-auto space-y-12">
+                            {/* 操作面板 */}
+                            <div className="bg-white p-8 rounded-2xl shadow-lg animate-fade-in">
+                                <div className="space-y-6">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">負責組別</label>
+                                        <div className="flex flex-wrap gap-2">
+                                            {Object.entries(groupOptions).map(([code, name]) => (
+                                                <button key={code} onClick={() => setSelectedGroup(code)} className={`px-4 py-2 text-sm rounded-md transition-colors ${selectedGroup === code ? 'bg-indigo-600 text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                                                    {name} ({code})
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">標案類型</label>
+                                        <div className="flex flex-wrap gap-2">
+                                            {Object.entries(typeOptions).map(([code, name]) => (
+                                                <button key={code} onClick={() => setSelectedType(code)} className={`px-4 py-2 text-sm rounded-md transition-colors ${selectedType === code ? 'bg-indigo-600 text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                                                    {name}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">招標方式</label>
+                                        <div className="flex flex-wrap gap-2">
+                                            {tenderingOptions.map(option => (
+                                                <button key={option} onClick={() => setTenderingMethod(option)} className={`px-3 py-1.5 text-xs rounded-md transition-colors ${tenderingMethod === option ? 'bg-indigo-600 text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                                                    {option}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    
+                                     <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">決標方式</label>
+                                        <div className="flex flex-wrap gap-2">
+                                            {awardOptions.map(option => (
+                                                <button key={option} onClick={() => setAwardMethod(option)} className={`px-4 py-2 text-sm rounded-md transition-colors ${awardMethod === option ? 'bg-indigo-600 text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                                                    {option}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+                                    <div className="md:col-span-2">
+                                        <label htmlFor="projectName" className="block text-sm font-medium text-gray-700 mb-1">標案名稱</label>
+                                        <input type="text" id="projectName" value={projectName} onChange={(e) => setProjectName(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500" placeholder="請輸入完整的標案名稱" />
+                                    </div>
+                                     <div>
+                                        <label htmlFor="budgetAmount" className="block text-sm font-medium text-gray-700 mb-1">預算金額</label>
+                                        <input type="number" id="budgetAmount" value={budgetAmount} onChange={(e) => setBudgetAmount(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500" placeholder="請輸入數字" />
+                                    </div>
+                                     <div>
+                                        <label htmlFor="bidBondAmount" className="block text-sm font-medium text-gray-700 mb-1">押標金額</label>
+                                        <input type="number" id="bidBondAmount" value={bidBondAmount} onChange={(e) => setBidBondAmount(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500" placeholder="請輸入數字" />
+                                    </div>
+                                </div>
+
+                                <button onClick={handleGetNumber} className="mt-6 w-full bg-indigo-600 text-white font-bold py-3 px-6 rounded-lg text-lg hover:bg-indigo-700 transition-transform transform hover:scale-105 flex items-center justify-center gap-3" >
+                                    <FilePlus /> <span>取得標案案號</span>
+                                </button>
+                                {lastGeneratedNumber && (<div className="mt-6 bg-green-100 border-l-4 border-green-500 text-green-700 p-4 rounded-md text-center"><p className="font-bold">成功取得標案案號！</p><p className="text-2xl mt-1 font-mono">{lastGeneratedNumber}</p></div>)}
+                            </div>
+
+                            {/* 歷史紀錄 */}
+                            <div className="bg-white p-8 rounded-2xl shadow-lg animate-fade-in" style={{animationDelay: '0.2s'}}>
+                                <div className="flex flex-wrap gap-4 justify-between items-center mb-4 pb-2 border-b">
+                                    <h2 className="text-2xl font-bold text-gray-700">歷史紀錄</h2>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <select value={selectedYear} onChange={(e) => setSelectedYear(e.target.value)} className="px-3 py-1 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 bg-white text-sm">
+                                            <option value="all">所有年份</option>
+                                            {years.map(year => (<option key={year} value={year}>{year} 年</option>))}
+                                        </select>
+                                        <select value={selectedGroupFilter} onChange={(e) => setSelectedGroupFilter(e.target.value)} className="px-3 py-1 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 bg-white text-sm">
+                                            <option value="all">所有組別</option>
+                                            {Object.entries(groupOptions).map(([code, name]) => (<option key={code} value={code}>{name}</option>))}
+                                        </select>
+                                         <select value={selectedTypeFilter} onChange={(e) => setSelectedTypeFilter(e.target.value)} className="px-3 py-1 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 bg-white text-sm">
+                                            <option value="all">所有類型</option>
+                                            {Object.entries(typeOptions).map(([code, name]) => (<option key={code} value={code}>{name}</option>))}
+                                        </select>
+                                        <button onClick={handleExportExcel} className="text-sm bg-green-600 text-white font-medium py-2 px-3 rounded-md hover:bg-green-700 transition-colors flex items-center gap-2">
+                                            <Download />
+                                            <span>匯出 Excel</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className="overflow-x-auto">
+                                    {filteredProjects.length > 0 ? (
+                                        <table className="w-full text-sm text-left text-gray-600">
+                                            <thead className="bg-gray-50 text-xs text-gray-700 uppercase">
+                                                <tr>
+                                                    <th className="px-4 py-3">標案案號</th>
+                                                    <th className="px-4 py-3">標案名稱</th>
+                                                    <th className="px-4 py-3">負責組別</th>
+                                                    <th className="px-4 py-3">標案類型</th>
+                                                    <th className="px-4 py-3">招標方式</th>
+                                                    <th className="px-4 py-3">決標方式</th>
+                                                    <th className="px-4 py-3 text-right">預算金額</th>
+                                                    <th className="px-4 py-3 text-right">押標金額</th>
+                                                    <th className="px-4 py-3">取號時間</th>
+                                                    {isAdmin && <th className="px-4 py-3">操作</th>}
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {filteredProjects.map(p => (
+                                                    <tr key={p.id} className="border-b hover:bg-gray-50">
+                                                        <td className="px-4 py-2 font-mono font-bold text-indigo-600">{p.number}</td>
+                                                        <td className="px-4 py-2">{p.name}</td>
+                                                        <td className="px-4 py-2">{groupOptions[p.group]}</td>
+                                                        <td className="px-4 py-2">
+                                                            <span className="bg-gray-200 text-gray-800 px-2 py-0.5 rounded-full text-xs">
+                                                                {typeOptions[p.type] || '未分類'}
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-4 py-2">{p.tenderingMethod}</td>
+                                                        <td className="px-4 py-2">{p.awardMethod}</td>
+                                                        <td className="px-4 py-2 text-right">{formatCurrency(p.budgetAmount)}</td>
+                                                        <td className="px-4 py-2 text-right">{formatCurrency(p.bidBondAmount)}</td>
+                                                        <td className="px-4 py-2 text-xs">{getLocalTimestamp(p.timestamp)}</td>
+                                                        {isAdmin && (
+                                                            <td className="px-4 py-2">
+                                                                <div className="flex gap-2">
+                                                                    <button onClick={() => openEditModal(p)} className="p-1 text-blue-600 hover:text-blue-800"><Edit /></button>
+                                                                    <button onClick={() => handleDeleteProject(p.id)} className="p-1 text-red-600 hover:text-red-800"><Trash2 /></button>
+                                                                </div>
+                                                            </td>
+                                                        )}
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    ) : (<p className="text-gray-400 text-center mt-8">找不到符合篩選條件的紀錄。</p>)}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {isEditModalOpen && editingProject && (
+                        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-50 overflow-y-auto">
+                            <div className="bg-white rounded-lg shadow-xl p-8 w-full max-w-lg animate-fade-in my-8">
+                                <div className="flex justify-between items-center mb-6">
+                                    <h2 className="text-2xl font-bold">編輯標案資料</h2>
+                                    <button onClick={() => setIsEditModalOpen(false)} className="p-1 rounded-full hover:bg-gray-200"><X /></button>
+                                </div>
+                                <p className="mb-4 text-lg font-mono text-center bg-gray-100 p-2 rounded-md">編號: {editingProject.number}</p>
+                                <div className="space-y-4">
+                                     <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">負責組別</label>
+                                        <div className="flex flex-wrap gap-2">
+                                            {Object.entries(groupOptions).map(([code, name]) => (
+                                                <button key={code} onClick={() => setEditingProject({...editingProject, group: code})} className={`px-4 py-2 text-sm rounded-md transition-colors ${editingProject.group === code ? 'bg-indigo-600 text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                                                    {name} ({code})
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">標案類型</label>
+                                         <div className="flex flex-wrap gap-2">
+                                            {Object.entries(typeOptions).map(([code, name]) => (
+                                                <button key={code} onClick={() => setEditingProject({...editingProject, type: code})} className={`px-4 py-2 text-sm rounded-md transition-colors ${editingProject.type === code ? 'bg-indigo-600 text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                                                    {name}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label htmlFor="editProjectName" className="block text-sm font-medium text-gray-700 mb-1">標案名稱</label>
+                                        <input type="text" id="editProjectName" value={editingProject.name || ''} onChange={(e) => setEditingProject({...editingProject, name: e.target.value})} className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                                    </div>
+                                     <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">招標方式</label>
+                                        <div className="flex flex-wrap gap-2">
+                                            {tenderingOptions.map(option => (
+                                                <button key={option} onClick={() => setEditingProject({...editingProject, tenderingMethod: option})} className={`px-3 py-1.5 text-xs rounded-md transition-colors ${editingProject.tenderingMethod === option ? 'bg-indigo-600 text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                                                    {option}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">決標方式</label>
+                                        <div className="flex flex-wrap gap-2">
+                                            {awardOptions.map(option => (
+                                                <button key={option} onClick={() => setEditingProject({...editingProject, awardMethod: option})} className={`px-4 py-2 text-sm rounded-md transition-colors ${editingProject.awardMethod === option ? 'bg-indigo-600 text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                                                    {option}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                     <div>
+                                        <label htmlFor="editBudgetAmount" className="block text-sm font-medium text-gray-700 mb-1">預算金額</label>
+                                        <input type="number" id="editBudgetAmount" value={editingProject.budgetAmount || ''} onChange={(e) => setEditingProject({...editingProject, budgetAmount: e.target.value})} className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="editBidBondAmount" className="block text-sm font-medium text-gray-700 mb-1">押標金額</label>
+                                        <input type="number" id="editBidBondAmount" value={editingProject.bidBondAmount || ''} onChange={(e) => setEditingProject({...editingProject, bidBondAmount: e.target.value})} className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                                    </div>
+                                </div>
+                                <div className="flex justify-end gap-4 mt-8">
+                                    <button onClick={() => setIsEditModalOpen(false)} className="px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300">取消</button>
+                                    <button onClick={handleUpdateProject} className="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700">儲存變更</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </>
+            );
+        };
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
+
